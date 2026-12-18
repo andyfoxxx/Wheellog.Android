@@ -46,4 +46,44 @@ class ConsumptionModelTest {
         assertThat(freezing).isWithin(0.001).of(1.225)
         assertThat(ConsumptionModel.temperatureConsumptionFactor(-30.0)).isEqualTo(1.5)
     }
+
+    @Test
+    fun `cold penalty applies to the prior but not to learned samples`() {
+        val model = ConsumptionModel(minObservationsPerBin = 3)
+        // Fresh model: cold conditions inflate the prior estimate.
+        assertThat(model.predict(20.0, tempC = 0.0).whPerKm).isWithin(0.01).of(17.2 * 1.225)
+
+        // Measured 20 Wh/km in the cold: that IS the cold consumption,
+        // it must not be penalized twice.
+        repeat(3) { model.observe(20.0, 20.0, tempC = 0.0) }
+        assertThat(model.predict(20.0, tempC = 0.0).whPerKm).isWithin(0.05).of(20.0)
+
+        // The same learned profile projects the warm equivalent.
+        assertThat(model.predict(20.0, tempC = 20.0).whPerKm).isWithin(0.05).of(20.0 / 1.225)
+    }
+
+    @Test
+    fun `state survives serialization roundtrip`() {
+        val model = ConsumptionModel()
+        val random = java.util.Random(7)
+        for (i in 0 until 40) {
+            val v = 10.0 + random.nextDouble() * 30.0
+            model.observe(v, ConsumptionModel.priorWhPerKm(v) * 1.2, tempC = 10.0)
+        }
+
+        val text = RangeModelCodec.encode(model.toState())
+        val restored = ConsumptionModel()
+        val state = RangeModelCodec.decode(text)
+        checkNotNull(state)
+        restored.restore(state)
+
+        assertThat(restored.toState().rlsSamples).isEqualTo(model.toState().rlsSamples)
+        // Unseen speed bin -> the RLS layer answers; values must match exactly.
+        for (v in listOf(35.0, 45.0, 55.0)) {
+            assertThat(restored.predict(v, tempC = 10.0).whPerKm)
+                .isWithin(1e-6).of(model.predict(v, tempC = 10.0).whPerKm)
+            assertThat(restored.predict(v, tempC = 10.0).source)
+                .isEqualTo(model.predict(v, tempC = 10.0).source)
+        }
+    }
 }

@@ -48,10 +48,9 @@ class RangeEstimatorTest {
     }
 
     @Test
-    fun `cold weather shrinks the range twice - battery and consumption`() {
+    fun `cold weather derates usable battery energy`() {
         val engine = estimator()
-        engine.onTick(Telemetry(timestampMs = 0L, powerW = 400.0, speedKmh = 20.0, tempC = 0.0))
-        for (i in 1..10) {
+        for (i in 0..10) {
             engine.onTick(Telemetry(timestampMs = i * 1_000L, powerW = 400.0, speedKmh = 20.0, tempC = 0.0))
         }
         val cold = engine.estimate()
@@ -61,7 +60,8 @@ class RangeEstimatorTest {
         }
         val warm = warmEngine.estimate()
         assertThat(cold.rangeKm).isLessThan(warm.rangeKm)
-        // usable 0.82x and consumption 1.225x -> ~0.67x of the warm range.
-        assertThat(cold.rangeKm / warm.rangeKm).isWithin(0.03).of(0.82 / 1.225)
+        // Measured consumption is temperature-normalized, so after learning
+        // the cold hit is the battery derating factor (0.82 at 0C).
+        assertThat(cold.rangeKm / warm.rangeKm).isWithin(0.03).of(0.82)
     }
 }

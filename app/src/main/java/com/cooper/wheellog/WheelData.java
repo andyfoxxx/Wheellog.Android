@@ -9,6 +9,7 @@ import android.media.AudioManager;
 
 import com.cooper.wheellog.utils.*;
 import com.cooper.wheellog.utils.Constants.WHEEL_TYPE;
+import com.cooper.wheellog.range.RangeEngineBridge;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -741,6 +742,35 @@ public class WheelData {
         }
     }
 
+    /** Adaptive remaining range from the range engine, km (0 when no estimate yet). */
+    public double getRemainingDistanceEngine() {
+        Double value = RangeEngineBridge.getRemainingDistanceKm();
+        return value != null ? value : 0;
+    }
+
+    /** Conservative ("guaranteed") remaining range from the range engine, km. */
+    public double getRemainingDistanceSafe() {
+        Double value = RangeEngineBridge.getRemainingDistanceSafeKm();
+        return value != null ? value : 0;
+    }
+
+    /** Consumption estimate of the range engine, Wh/km. */
+    public double getRemainingWhPerKm() {
+        Double value = RangeEngineBridge.getWhPerKm();
+        return value != null ? value : 0;
+    }
+
+    /** Consumption source of the range engine: PRIOR, LEARNED or NONE. */
+    public String getRangeEngineSource() {
+        return RangeEngineBridge.getConsumptionSourceName();
+    }
+
+    /** Number of battery cells for the connected wheel (used by the range engine). */
+    public int getCellCount() {
+        BaseAdapter adapter = getAdapter();
+        return adapter == null ? 20 : Math.max(1, adapter.getCellsForWheel());
+    }
+
     public double getAverageSpeedDouble() {
         if (mTotalDistance != 0 && mRideTime != 0) {
             // 3.6 = (60 sec * 60 mim) / 1000 meters.
@@ -819,6 +849,7 @@ public class WheelData {
         mPower = value;
         setMaxPower(value);
         Calculator.INSTANCE.pushPower(getPowerDouble(), getDistance());
+        RangeEngineBridge.onTelemetry(this, getCellCount(), appConfig.getBatteryCapacity());
     }
 
     public void setWheelAlarm(boolean value) {
@@ -1201,6 +1232,7 @@ public class WheelData {
     }
 
     void reset() {
+        RangeEngineBridge.onReset(this);
         mLowSpeedMusicTime = 0;
         mSpeed = 0;
         mTorque = 0;

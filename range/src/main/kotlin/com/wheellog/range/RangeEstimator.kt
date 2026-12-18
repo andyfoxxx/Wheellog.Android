@@ -30,9 +30,10 @@ class RangeEstimator(
     /** Feed every telemetry tick; returns the fresh estimate. */
     fun onTick(t: Telemetry): RangeEstimate {
         battery.update(t)
-        // Learn instantaneous consumption while riding (W / kmh == Wh/km).
+        // Learn instantaneous consumption while riding (W / kmh == Wh/km),
+        // normalized by the temperature factor of the observation.
         if (t.speedKmh > ConsumptionModel.MIN_LEARN_SPEED_KMH && t.powerW > 0.0) {
-            consumption.observe(t.speedKmh, t.powerW / t.speedKmh)
+            consumption.observe(t.speedKmh, t.powerW / t.speedKmh, t.tempC)
         }
         if (t.speedKmh > 0.0) lastSpeedKmh = t.speedKmh
         if (t.tempC != null) lastTempC = t.tempC

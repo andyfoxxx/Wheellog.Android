@@ -242,17 +242,19 @@ class WheelView(context: Context, attrs: AttributeSet?) : View(context, attrs), 
                 ViewBlockInfo(
                     resources.getString(R.string.remaining_distance),
                     {
+                        val engineRange = WheelData.getInstance().remainingDistanceEngine
+                        val range = if (engineRange > 0) engineRange else WheelData.getInstance().remainingDistance
                         if (useMph) {
                             String.format(
                                 Locale.US,
                                 "%.2f " + resources.getString(R.string.miles),
-                                kmToMiles(WheelData.getInstance().remainingDistance)
+                                kmToMiles(range)
                             )
                         } else {
                             String.format(
                                 Locale.US,
                                 "%.3f " + resources.getString(R.string.km),
-                                WheelData.getInstance().remainingDistance
+                                range
                             )
                         }
                     },

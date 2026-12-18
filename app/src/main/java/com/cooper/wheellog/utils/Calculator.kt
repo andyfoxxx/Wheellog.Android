@@ -15,11 +15,14 @@ object Calculator {
                 && SomeUtil.getNow() - powerArray.last().first < lastPackageShouldNotNeLater
 
     private fun removeOldElements() {
-        val expiredTime = SomeUtil.getNow() - maxPowerMillis
-        if (powerArray.first().first > expiredTime) {
+        val now = SomeUtil.getNow()
+        val expiredTime = now - maxPowerMillis
+        // Keep only samples inside the sliding window: drop expired ones and
+        // any out-of-order timestamps (clock jumps on reconnect, mocked clocks).
+        val listToRemove = powerArray.filter { p -> p.first < expiredTime || p.first > now }
+        if (listToRemove.isEmpty()) {
             return
         }
-        val listToRemove = powerArray.filter { p -> p.first < expiredTime }
         powerArray.removeAll(listToRemove)
     }
 
