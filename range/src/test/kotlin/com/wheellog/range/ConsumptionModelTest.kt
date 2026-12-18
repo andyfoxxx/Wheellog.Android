@@ -63,6 +63,19 @@ class ConsumptionModelTest {
     }
 
     @Test
+    fun `prediction error tracking narrows the confidence band`() {
+        val model = ConsumptionModel()
+        val random = java.util.Random(3)
+        repeat(200) {
+            val noise = 1.0 + random.nextGaussian() * 0.2 // +-20% ride-to-ride scatter
+            model.observe(30.0, 25.0 * noise, tempC = 20.0)
+        }
+        val sigma = model.relativeErrorSigma
+        assertThat(sigma).isLessThan(0.3)
+        assertThat(sigma).isGreaterThan(0.1)
+    }
+
+    @Test
     fun `state survives serialization roundtrip`() {
         val model = ConsumptionModel()
         val random = java.util.Random(7)
@@ -78,6 +91,7 @@ class ConsumptionModelTest {
         restored.restore(state)
 
         assertThat(restored.toState().rlsSamples).isEqualTo(model.toState().rlsSamples)
+        assertThat(restored.toState().errorSq).isWithin(1e-9).of(model.toState().errorSq)
         // Unseen speed bin -> the RLS layer answers; values must match exactly.
         for (v in listOf(35.0, 45.0, 55.0)) {
             assertThat(restored.predict(v, tempC = 10.0).whPerKm)

@@ -16,6 +16,8 @@ class RangeEstimator(
     data class RangeEstimate(
         val rangeKm: Double,
         val rangeSafeKm: Double,
+        val rangeMinKm: Double,
+        val rangeMaxKm: Double,
         val whPerKm: Double,
         val consumptionSource: ConsumptionModel.Source,
         val socPercent: Int,
@@ -45,13 +47,27 @@ class RangeEstimator(
         val predicted = consumption.predict(speed, lastTempC)
         val usableWh = battery.usableWh(lastTempC)
         val rangeKm = if (predicted.whPerKm > 0) usableWh / predicted.whPerKm else 0.0
+        // 95% band from the tracked prediction error of the consumption model.
+        val band = CONFIDENCE_Z * consumption.relativeErrorSigma
+        val rangeMinKm = if (predicted.whPerKm > 0) usableWh / (predicted.whPerKm * (1.0 + band)) else 0.0
+        val rangeMaxKm = if (predicted.whPerKm > 0) {
+            usableWh / (predicted.whPerKm * (1.0 - band).coerceAtLeast(0.1))
+        } else {
+            0.0
+        }
         return RangeEstimate(
             rangeKm = rangeKm,
             rangeSafeKm = rangeKm / safetyMargin,
+            rangeMinKm = rangeMinKm,
+            rangeMaxKm = rangeMaxKm,
             whPerKm = predicted.whPerKm,
             consumptionSource = predicted.source,
             socPercent = battery.socPercent,
             usableWh = usableWh,
         )
+    }
+
+    companion object {
+        private const val CONFIDENCE_Z = 1.96
     }
 }

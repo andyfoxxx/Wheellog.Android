@@ -90,9 +90,25 @@ object RangeEngineBridge {
     @JvmStatic
     fun getRemainingDistanceSafeKm(): Double? = lastEstimate.get()?.rangeSafeKm
 
+    /** Lower bound of the 95% range interval in km. */
+    @JvmStatic
+    fun getRemainingDistanceMinKm(): Double? = lastEstimate.get()?.rangeMinKm
+
+    /** Upper bound of the 95% range interval in km. */
+    @JvmStatic
+    fun getRemainingDistanceMaxKm(): Double? = lastEstimate.get()?.rangeMaxKm
+
     /** Current consumption estimate in Wh/km. */
     @JvmStatic
     fun getWhPerKm(): Double? = lastEstimate.get()?.whPerKm
+
+    /** Battery SOC of the model in percent (energy-based), -1 when no estimate. */
+    @JvmStatic
+    fun getEngineSocPercent(): Int = lastEstimate.get()?.socPercent ?: -1
+
+    /** Deliverable energy left in Wh. */
+    @JvmStatic
+    fun getUsableWh(): Double? = lastEstimate.get()?.usableWh
 
     /** Where the consumption estimate comes from: PRIOR or LEARNED. */
     @JvmStatic

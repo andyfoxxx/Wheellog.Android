@@ -48,6 +48,18 @@ class RangeEstimatorTest {
     }
 
     @Test
+    fun `estimate exposes a confidence interval around the prediction`() {
+        val engine = estimator()
+        for (i in 0..20) {
+            engine.onTick(Telemetry(timestampMs = i * 1_000L, powerW = 400.0, speedKmh = 20.0))
+        }
+        val e = engine.estimate()
+        assertThat(e.rangeMinKm).isLessThan(e.rangeKm)
+        assertThat(e.rangeKm).isLessThan(e.rangeMaxKm)
+        assertThat(e.rangeSafeKm).isLessThan(e.rangeKm)
+    }
+
+    @Test
     fun `cold weather derates usable battery energy`() {
         val engine = estimator()
         for (i in 0..10) {

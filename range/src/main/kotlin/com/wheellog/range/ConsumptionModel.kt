@@ -2,6 +2,7 @@ package com.wheellog.range
 
 import java.io.StringReader
 import java.util.Properties
+import kotlin.math.sqrt
 
 /**
  * Energy consumption model in Wh/km.
@@ -31,6 +32,7 @@ class ConsumptionModel(
         val theta: DoubleArray,
         val rlsSamples: Int,
         val bins: Map<Int, BinState>,
+        val errorSq: Double = 0.0625,
     )
 
     private class Bin {
@@ -41,6 +43,13 @@ class ConsumptionModel(
     private val bins = HashMap<Int, Bin>()
     private val rls = RlsFitter(doubleArrayOf(7.0, 0.35, 0.008), lambda = forgettingFactor)
 
+    /** EWMA of squared relative prediction error (for the confidence band). */
+    private var errorSqEwma: Double = DEFAULT_SIGMA * DEFAULT_SIGMA
+
+    /** Relative 1-sigma prediction error, clamped to a sane band. */
+    val relativeErrorSigma: Double
+        get() = sqrt(errorSqEwma).coerceIn(0.02, 0.5)
+
     /**
      * Feed one observed Wh/km sample at [speedKmh] in conditions [tempC]
      * (battery/air temperature in Celsius, null when unknown).
@@ -49,6 +58,13 @@ class ConsumptionModel(
         if (speedKmh < MIN_LEARN_SPEED_KMH || whPerKm <= 0.0 || !whPerKm.isFinite()) return
         val normalized = whPerKm / temperatureConsumptionFactor(tempC)
         if (!normalized.isFinite()) return
+
+        // Track the prediction error of the model *before* it learns this sample.
+        val predicted = predict(speedKmh, tempC).whPerKm
+        if (predicted > 0.0) {
+            val relErr = (whPerKm - predicted) / predicted
+            errorSqEwma += ewmaAlpha * (relErr * relErr - errorSqEwma)
+        }
 
         val bin = bins.getOrPut(binIndex(speedKmh)) { Bin() }
         if (bin.observations == 0) {
@@ -83,11 +99,13 @@ class ConsumptionModel(
         theta = rls.theta.copyOf(),
         rlsSamples = rls.samples,
         bins = bins.mapValues { (_, b) -> BinState(b.value, b.observations) },
+        errorSq = errorSqEwma,
     )
 
     fun restore(state: State) {
         require(state.theta.size == rls.theta.size) { "theta size mismatch" }
         rls.restore(state.theta.copyOf(), state.rlsSamples)
+        errorSqEwma = state.errorSq.takeIf { it.isFinite() && it > 0.0 } ?: errorSqEwma
         bins.clear()
         state.bins.forEach { (i, s) ->
             bins[i] = Bin().also { it.value = s.value; it.observations = s.observations }
@@ -97,6 +115,7 @@ class ConsumptionModel(
     companion object {
         const val MIN_LEARN_SPEED_KMH = 5.0
         private const val BIN_WIDTH_KMH = 5.0
+        private const val DEFAULT_SIGMA = 0.25
 
         fun binIndex(speedKmh: Double): Int =
             (speedKmh.coerceAtLeast(0.0) / BIN_WIDTH_KMH).toInt()
@@ -125,6 +144,7 @@ class ConsumptionModel(
 object RangeModelCodec {
     private const val THETA = "theta"
     private const val RLS_SAMPLES = "rls_samples"
+    private const val ERROR_SQ = "error_sq"
     private const val BIN_PREFIX = "bin."
     private const val BIN_VALUE = ".value"
     private const val BIN_OBS = ".obs"
@@ -132,6 +152,7 @@ object RangeModelCodec {
     fun encode(state: ConsumptionModel.State): String = buildString {
         appendLine("$THETA=${state.theta.joinToString(",")}")
         appendLine("$RLS_SAMPLES=${state.rlsSamples}")
+        appendLine("$ERROR_SQ=${state.errorSq}")
         state.bins.forEach { (i, b) ->
             appendLine("$BIN_PREFIX$i$BIN_VALUE=${b.value}")
             appendLine("$BIN_PREFIX$i$BIN_OBS=${b.observations}")
@@ -144,6 +165,7 @@ object RangeModelCodec {
         val theta = props.getProperty(THETA)?.split(",")?.map { it.trim().toDouble() }?.toDoubleArray()
             ?: return@runCatching null
         val samples = props.getProperty(RLS_SAMPLES)?.toInt() ?: 0
+        val errorSq = props.getProperty(ERROR_SQ)?.toDouble() ?: 0.0625
         val bins = HashMap<Int, ConsumptionModel.BinState>()
         props.stringPropertyNames()
             .filter { it.startsWith(BIN_PREFIX) && it.endsWith(BIN_VALUE) }
@@ -153,6 +175,6 @@ object RangeModelCodec {
                 val obs = props.getProperty("$BIN_PREFIX$index$BIN_OBS")?.toIntOrNull() ?: 0
                 bins[index] = ConsumptionModel.BinState(value, obs)
             }
-        ConsumptionModel.State(theta, samples, bins)
+        ConsumptionModel.State(theta, samples, bins, errorSq)
     }.getOrNull()
 }

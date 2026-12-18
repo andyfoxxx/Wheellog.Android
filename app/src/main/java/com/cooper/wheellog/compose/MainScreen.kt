@@ -10,11 +10,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.cooper.wheellog.views.WheelView
 
-enum class Page { Main, Params, Trips, Events, BMS }
+enum class Page { Main, Params, Range, Trips, Events, BMS }
 
 @Composable
 fun MainScreen() {
-    val pages = listOf( Page.Main, Page.Params, Page.Trips, Page.Events, Page.BMS )
+    val pages = listOf( Page.Main, Page.Params, Page.Range, Page.Trips, Page.Events, Page.BMS )
     val pagerState = rememberPagerState(pageCount = { pages.size })
 
     Scaffold { padding ->
@@ -27,6 +27,7 @@ fun MainScreen() {
                 when (pages[index]) {
                     Page.Main -> LegacyMainView()
                     Page.Params -> ParamsListScreen()
+                    Page.Range -> RangeScreen()
                     Page.Trips -> TripsScreen()
                     Page.Events -> EventsScreen()
                     Page.BMS -> SmartBmsScreen()
