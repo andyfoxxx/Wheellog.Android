@@ -45,6 +45,10 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // Spike/test builds are signed with the debug keystore so that the
+            // Wear Engine identity (package + SHA-256 fingerprint) matches the
+            // AGC registration (docs/04-agc-setup.md, section 3.1).
+            signingConfig signingConfigs.debug
         }
         debug {
             applicationIdSuffix ".debug"
