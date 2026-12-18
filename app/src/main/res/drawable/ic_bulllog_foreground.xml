@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- BullLog placeholder icon: a minimal bull head on an orange field. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- horns -->
+    <path
+        android:pathData="M36,42 C27,33 30,23 41,21"
+        android:strokeWidth="6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M72,42 C81,33 78,23 67,21"
+        android:strokeWidth="6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- ears -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M31,52 m-7,0 a7,4.5 0 1,0 14,0 a7,4.5 0 1,0 -14,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M77,52 m-7,0 a7,4.5 0 1,0 14,0 a7,4.5 0 1,0 -14,0" />
+
+    <!-- head -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,38 m-21,0 a21,23 0 1,0 42,0 a21,23 0 1,0 -42,0" />
+
+    <!-- eyes and muzzle in the background color -->
+    <path
+        android:fillColor="@color/ic_launcher_background"
+        android:pathData="M46,49 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0" />
+    <path
+        android:fillColor="@color/ic_launcher_background"
+        android:pathData="M62,49 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0" />
+    <path
+        android:fillColor="@color/ic_launcher_background"
+        android:pathData="M54,61 m-5.5,0 a5.5,3.8 0 1,0 11,0 a5.5,3.8 0 1,0 -11,0" />
+</vector>

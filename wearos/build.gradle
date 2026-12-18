@@ -8,6 +8,7 @@ android {
 
     defaultConfig {
         applicationId "com.cooper.wheellog"
+        applicationIdSuffix ".bulllog"
         minSdkVersion 24
         targetSdk 35
         versionCode 103

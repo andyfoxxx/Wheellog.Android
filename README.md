@@ -1,3 +1,24 @@
+# BullLog
+
+**BullLog** — форк [WheelLog](https://github.com/Wheellog/Wheellog.Android) (GPL-3.0)
+для Android: адаптивный расчёт остаточного хода (модель батареи, обучение под
+райдера, рельеф и ветер) и телеметрия на часы Huawei Watch D2.
+
+- Пакеты: `com.cooper.wheellog.bulllog` (release), `com.cooper.wheellog.bulllog.debug`
+  (debug) — обе сборки устанавливаются **рядом со стоковым WheelLog**.
+- Движок запаса хода — модуль `:range` (Kotlin, без Android-зависимостей,
+  с тестами и реплеем реальных логов: `gradlew :range:replay -PlogsDir=...`).
+- Мост часов: `app/.../companion/HuaweiWear.kt` + отдельный проект часов
+  `bulllog-watch/` (HarmonyOS Lite).
+- Журнал разработки и документация: `../docs/` (в проекте BullLog).
+
+Авторы оригинального WheelLog и участники форков сохраняют свои копирайты;
+лицензия проекта — GPL-3.0 (файл `LICENSE`).
+
+Ниже — оригинальный README WheelLog.
+
+---
+
 # WheelLog.Android
 
 [![Latest release](https://img.shields.io/github/release/wheellog/wheellog.android.svg)](https://github.com/wheellog/wheellog.android/releases/latest)

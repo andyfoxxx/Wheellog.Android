@@ -21,6 +21,9 @@ android {
 
     defaultConfig {
         applicationId "com.cooper.wheellog"
+        // BullLog branding: installs alongside the stock WheelLog
+        // (com.cooper.wheellog) without conflicts.
+        applicationIdSuffix ".bulllog"
         minSdk 21
         targetSdk 35
         versionCode 130

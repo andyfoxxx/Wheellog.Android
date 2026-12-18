@@ -172,8 +172,9 @@ fun startScreen(
                 text = {
                     Column {
                         Text(
-                            text = "Version ${BuildConfig.VERSION_NAME}\n" +
-                                    "Build at ${BuildConfig.BUILD_TIME}",
+                            text = "BullLog ${BuildConfig.VERSION_NAME}\n" +
+                                    "Build at ${BuildConfig.BUILD_TIME}\n" +
+                                    "Based on WheelLog (GPL-3.0)",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         clickablePref(
