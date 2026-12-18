@@ -187,4 +187,8 @@ object RangeEngineBridge {
     @JvmStatic
     fun getConsumptionSourceName(): String =
         lastEstimate.get()?.consumptionSource?.name ?: "NONE"
+
+    /** Air temperature in C from the weather provider, null when unavailable. */
+    @JvmStatic
+    fun getAirTempC(): Double? = airTempC
 }

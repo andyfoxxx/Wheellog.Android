@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
     <queries>
         <package android:name="com.garmin.android.apps.connectmobile" />
+        <!-- HUAWEI Wear Engine talks to the watch through the Huawei Health app -->
+        <package android:name="com.huawei.health" />
     </queries>
 
     <uses-feature
@@ -30,6 +32,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" /> <!-- Permissions needed for Samsung Gear watches -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- HUAWEI Wear Engine (runtime permission, requested by HuaweiWear) -->
+    <uses-permission android:name="com.huawei.wearengine.permission.DEVICE_MANAGER" />
 
     <uses-feature android:name="android.hardware.location.gps" /> <!-- Desde API21 es necesario -->
     <uses-permission android:name="com.samsung.wmanager.APP" />
@@ -163,6 +167,15 @@
         <meta-data
             android:name="GearAppType"
             android:value="wgt" />
+        <!-- HUAWEI Wear Engine: AGC app id (local.properties: huawei_wearengine_appid) -->
+        <meta-data
+            android:name="com.huawei.hms.client.appid"
+            android:value="${wearengineAppId}" />
+        <!-- remote watch app: "bundleName#certificateFingerprint"
+             (local.properties: huawei_watch_pkg / huawei_watch_fingerprint) -->
+        <meta-data
+            android:name="com.huawei.wearengine.WearEngineRemoteAppInfoList"
+            android:value="${wearEngineRemoteApps}" />
     </application>
 
 </manifest>

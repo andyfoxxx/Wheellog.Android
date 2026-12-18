@@ -39,6 +39,7 @@ import com.cooper.wheellog.BluetoothService.LocalBinder
 import com.cooper.wheellog.DialogHelper.checkAndShowPrivatePolicyDialog
 import com.cooper.wheellog.DialogHelper.checkBatteryOptimizationsAndShowAlert
 import com.cooper.wheellog.DialogHelper.checkPWMIsSetAndShowAlert
+import com.cooper.wheellog.companion.HuaweiWear
 import com.cooper.wheellog.companion.WearOs
 import com.cooper.wheellog.compose.MainScreen
 import com.cooper.wheellog.data.TripDatabase.Companion.getDataBase
@@ -101,6 +102,7 @@ class MainActivity : AppCompatActivity() {
     private var snackbar: Snackbar? = null
     private val timeFormatter = SimpleDateFormat("HH:mm:ss ", Locale.US)
     private var wearOs: WearOs? = null
+    private var huaweiWear: HuaweiWear? = null
     private val speedModel: PiPView.SpeedModel by lazy { PiPView.SpeedModel() }
     private var settingsNavHostController: NavHostController? = null
     private val bluetoothService: BluetoothService?
@@ -433,6 +435,7 @@ class MainActivity : AppCompatActivity() {
                     if (wearOs != null) {
                         wearOs!!.sendUpdateData()
                     }
+                    huaweiWear?.sendUpdateData()
                     if (appConfig.mibandMode !== MiBandEnum.Alarm) {
                         notifications.update()
                     }
@@ -532,6 +535,7 @@ class MainActivity : AppCompatActivity() {
         // TODO: Fix garmin for API 34
         // if (appConfig.garminConnectIqEnable) toggleGarminConnectIQ() else stopGarminConnectIQ()
         toggleWearOs()
+        toggleHuaweiWear()
     }
 
     private fun toggleLogging() {
@@ -839,6 +843,7 @@ class MainActivity : AppCompatActivity() {
         if (wearOs != null) {
             wearOs!!.stop()
         }
+        huaweiWear?.stop()
         stopPebbleService()
         stopGarminConnectIQ()
         stopLoggingService()
@@ -1108,6 +1113,25 @@ class MainActivity : AppCompatActivity() {
             WearOs(this)
         } else {
             wearOs!!.stop()
+            null
+        }
+    }
+
+    private fun toggleHuaweiWear() {
+        huaweiWear = if (huaweiWear == null) {
+            HuaweiWear(this).also { wear ->
+                wear.listener = object : HuaweiWear.Listener {
+                    override fun onPageNext() {
+                        runOnUiThread {
+                            if (::pager.isInitialized && ::pagerAdapter.isInitialized) {
+                                pager.currentItem = (pager.currentItem + 1) % pagerAdapter.itemCount
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            huaweiWear!!.stop()
             null
         }
     }

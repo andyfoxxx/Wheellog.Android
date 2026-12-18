@@ -67,6 +67,18 @@ android {
         buildType.buildConfigField 'String', 'ec_accessToken', "\"" + ec_token + "\""
         def metrica_api = System.getProperty("metrica_api") ?: props.getProperty('metrica_api') ?: ""
         buildType.buildConfigField 'String', 'metrica_api', "\"" + metrica_api + "\""
+        // HUAWEI Wear Engine (see docs/04-agc-setup.md): AGC app id and the peer
+        // watch app (bundle name + signing certificate fingerprint).
+        def huawei_appid = System.getProperty("huawei_wearengine_appid") ?: props.getProperty('huawei_wearengine_appid') ?: ""
+        def huawei_watch_pkg = System.getProperty("huawei_watch_pkg") ?: props.getProperty('huawei_watch_pkg') ?: ""
+        def huawei_watch_fp = System.getProperty("huawei_watch_fingerprint") ?: props.getProperty('huawei_watch_fingerprint') ?: ""
+        buildType.buildConfigField 'String', 'HUAWEI_WEARENGINE_APPID', "\"" + huawei_appid + "\""
+        buildType.buildConfigField 'String', 'HUAWEI_WATCH_PKG', "\"" + huawei_watch_pkg + "\""
+        buildType.buildConfigField 'String', 'HUAWEI_WATCH_FINGERPRINT', "\"" + huawei_watch_fp + "\""
+        buildType.manifestPlaceholders = [
+                wearengineAppId     : huawei_appid,
+                wearEngineRemoteApps: huawei_watch_pkg + "#" + huawei_watch_fp
+        ]
     }
     buildFeatures {
         viewBinding true
@@ -139,6 +151,8 @@ dependencies {
     implementation 'com.getpebble:pebblekit:4.0.1'
     // wearOs
     implementation 'com.google.android.gms:play-services-wearable:19.0.0'
+    // huawei wear engine (phone <-> Huawei Watch D2 lite wearable)
+    implementation 'com.huawei.hms:wearengine:5.0.0.300'
     // common
     implementation "androidx.core:core-ktx:$core_ktx_version"
     implementation "androidx.appcompat:appcompat:$appcompact_version"
