@@ -1,10 +1,73 @@
 package com.wheellog.range.replay
 
 import com.wheellog.range.BatteryModel
+import com.wheellog.range.OcvCalibrator
+import com.wheellog.range.OcvCurve
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/**
+ * Extract rest points of the pack from the rides: sustained standstill with
+ * near-zero power gives an open-circuit voltage at a known cumulative energy.
+ * Returned samples carry the raw PACK voltage - scaling to per-cell happens
+ * after the cell count is known.
+ */
+private fun extractRestSamples(
+    rides: List<Pair<String, List<RideCsv.RideTick>>>,
+): List<OcvCalibrator.RestSample> {
+    val samples = ArrayList<OcvCalibrator.RestSample>()
+    var cumulativeWh = 0.0
+    var lastTs = 0L
+    var restStartTs = 0L
+    var restEnergySum = 0.0
+    var restVoltSum = 0.0
+    var restLevelSum = 0.0
+    var restCount = 0
+
+    fun flush() {
+        if (restCount > 0 && lastTs - restStartTs >= REST_MIN_MS) {
+            samples.add(
+                OcvCalibrator.RestSample(
+                    voltagePerCell = restVoltSum / restCount,
+                    cumulativeEnergyWh = restEnergySum / restCount,
+                    batteryLevel = (restLevelSum / restCount).roundToInt(),
+                )
+            )
+        }
+        restCount = 0
+        restVoltSum = 0.0
+        restEnergySum = 0.0
+        restLevelSum = 0.0
+    }
+
+    for ((_, ticks) in rides) {
+        for (tick in ticks) {
+            val dt = if (lastTs == 0L) 0.0
+            else (tick.telemetry.timestampMs - lastTs).coerceIn(0L, 60_000L) / 1000.0
+            lastTs = tick.telemetry.timestampMs
+            cumulativeWh += tick.telemetry.powerW * dt / 3600.0
+
+            val isRest = tick.telemetry.speedKmh <= 1.0 && abs(tick.telemetry.powerW) <= REST_MAX_W
+            if (isRest) {
+                if (restCount == 0) restStartTs = tick.telemetry.timestampMs
+                restEnergySum += cumulativeWh
+                restVoltSum += tick.telemetry.voltageV
+                restLevelSum += tick.batteryLevel
+                restCount++
+            } else {
+                flush()
+            }
+        }
+        flush()
+    }
+    flush()
+    return samples
+}
+
+private const val REST_MIN_MS = 15_000L
+private const val REST_MAX_W = 30.0
 
 /**
  * CLI: replay WheelLog ride logs through the range engine and print metrics.
@@ -51,26 +114,52 @@ fun main(args: Array<String>) {
             levelSq += levelDelta * levelDelta
             calibrations++
         }
-        val capacityWh = if (calibrations >= 2 && levelSq > 0) {
+        val capacityFitWh = if (calibrations >= 2 && levelSq > 0) {
             (energyLevelDot / levelSq).coerceIn(100.0, 5000.0)
         } else {
             1200.0
         }
 
-        // Infer cell count from the highest seen pack voltage (~4.2 V per cell).
+        // Cell count from the highest RESTING voltage (~4.2 V per cell):
+        // regen spikes corrupt a raw maximum.
+        val restRaw = extractRestSamples(rides)
+        val maxRestVoltage = restRaw.maxOfOrNull { it.voltagePerCell } ?: 0.0
         val maxVoltage = moving.maxOfOrNull { (_, ticks) -> ticks.maxOf { it.telemetry.voltageV } } ?: 0.0
-        val cellCount = if (maxVoltage > 10.0) (maxVoltage / 4.2).roundToInt().coerceIn(10, 40) else 20
+        val cellRef = if (maxRestVoltage > 10.0) maxRestVoltage else maxVoltage
+        val cellCount = if (cellRef > 10.0) (cellRef / 4.2).roundToInt().coerceIn(10, 40) else 20
+
+        // True OCV-SOC curve + capacity from rest points (no trust in %).
+        // NOTE: the cross-ride energy axis is only valid when charge sessions
+        // are logged too - otherwise net energy accumulates over unlogged
+        // charges and capacity is overestimated. Kept as advisory until then.
+        val restSamples = restRaw.map { it.copy(voltagePerCell = it.voltagePerCell / cellCount) }
+        val calibration = OcvCalibrator.calibrate(restSamples)
+        val capacityWh = capacityFitWh
+        val ocvCurve = OcvCurve.NMC
 
         println("\n=== $wheel ===")
         println(
             String.format(
                 Locale.US,
-                "rides: %d (%d moving), capacity: %.0f Wh (fitted over %d rides), cells: %d",
-                rides.size, moving.size, capacityWh, calibrations, cellCount
+                "rides: %d (%d moving), capacity: %.0f Wh (level-fit %.0f Wh), cells: %d",
+                rides.size, moving.size, capacityWh, capacityFitWh, cellCount
             )
         )
+        if (calibration != null) {
+            println(
+                String.format(
+                    Locale.US,
+                    "OCV calibration (advisory, needs logged charges): %d rest points -> capacity %.0f Wh",
+                    calibration.restPointsUsed, calibration.capacityWh
+                )
+            )
+        } else {
+            println("OCV calibration: not enough rest points")
+        }
 
-        val runner = ReplayRunner(BatteryModel.Config(cellCount = cellCount, capacityWh = capacityWh))
+        val runner = ReplayRunner(
+            BatteryModel.Config(cellCount = cellCount, capacityWh = capacityWh, ocvCurve = ocvCurve)
+        )
         val results = moving.map { (name, ticks) -> runner.replay(name, ticks) }
 
         val segments = results.flatMap { it.segments }
