@@ -7,13 +7,15 @@ import kotlin.math.sqrt
 /**
  * Energy consumption model in Wh/km.
  *
- * Three prediction layers, most specific first:
+ * Three prediction layers for the flat/calm baseline, most specific first:
  *  1. speed-bin EWMA learned from real riding (local truth),
  *  2. RLS-fitted quadratic (1, v, v^2) adapted to the rider over time,
  *  3. physics-flavoured prior for cold start.
  *
- * Learned samples are temperature-normalized: the cold penalty is a property
- * of the prior (unknown conditions), not an extra multiplier on measured data.
+ * Grade and wind are additive corrections, either learned (RLS features
+ * slope, v*wind, wind^2) or taken from physics priors. Learned samples are
+ * temperature-normalized: the cold penalty is a property of the prior and of
+ * unseen conditions, not an extra multiplier on measured data.
  */
 class ConsumptionModel(
     private val ewmaAlpha: Double = 0.05,
@@ -21,6 +23,14 @@ class ConsumptionModel(
     private val minRlsSamples: Int = 30,
     forgettingFactor: Double = 0.995,
 ) {
+
+    /** Road conditions for one observation / prediction. */
+    data class Conditions(
+        /** Signed road gradient in percent, positive uphill. */
+        val slopePct: Double = 0.0,
+        /** Wind component along the ride direction in km/h, positive headwind. */
+        val windAlongKmh: Double = 0.0,
+    )
 
     enum class Source { PRIOR, LEARNED }
 
@@ -41,7 +51,7 @@ class ConsumptionModel(
     }
 
     private val bins = HashMap<Int, Bin>()
-    private val rls = RlsFitter(doubleArrayOf(7.0, 0.35, 0.008), lambda = forgettingFactor)
+    private val rls = RlsFitter(doubleArrayOf(7.0, 0.35, 0.008, 2.5, 0.016, 0.008), lambda = forgettingFactor)
 
     /** EWMA of squared relative prediction error (for the confidence band). */
     private var errorSqEwma: Double = DEFAULT_SIGMA * DEFAULT_SIGMA
@@ -51,46 +61,50 @@ class ConsumptionModel(
         get() = sqrt(errorSqEwma).coerceIn(0.02, 0.5)
 
     /**
-     * Feed one observed Wh/km sample at [speedKmh] in conditions [tempC]
-     * (battery/air temperature in Celsius, null when unknown).
+     * Feed one observed Wh/km sample at [speedKmh] in conditions [tempC] and
+     * [conditions] (temperature in Celsius, null when unknown).
      */
-    fun observe(speedKmh: Double, whPerKm: Double, tempC: Double? = null) {
+    fun observe(speedKmh: Double, whPerKm: Double, tempC: Double? = null, conditions: Conditions = Conditions()) {
         if (speedKmh < MIN_LEARN_SPEED_KMH || whPerKm <= 0.0 || !whPerKm.isFinite()) return
         val normalized = whPerKm / temperatureConsumptionFactor(tempC)
         if (!normalized.isFinite()) return
 
         // Track the prediction error of the model *before* it learns this sample.
-        val predicted = predict(speedKmh, tempC).whPerKm
+        val predicted = predict(speedKmh, tempC, conditions).whPerKm
         if (predicted > 0.0) {
             val relErr = (whPerKm - predicted) / predicted
             errorSqEwma += ewmaAlpha * (relErr * relErr - errorSqEwma)
         }
 
-        val bin = bins.getOrPut(binIndex(speedKmh)) { Bin() }
-        if (bin.observations == 0) {
-            bin.value = normalized
-        } else {
-            bin.value += ewmaAlpha * (normalized - bin.value)
+        // Speed bins learn the flat/calm baseline (conditions stripped).
+        val flatTarget = normalized - conditionsExtra(conditions, speedKmh)
+        if (flatTarget > 0.0) {
+            val bin = bins.getOrPut(binIndex(speedKmh)) { Bin() }
+            if (bin.observations == 0) {
+                bin.value = flatTarget
+            } else {
+                bin.value += ewmaAlpha * (flatTarget - bin.value)
+            }
+            bin.observations++
         }
-        bin.observations++
 
-        val v = speedKmh.coerceIn(0.0, 100.0)
-        rls.update(doubleArrayOf(1.0, v, v * v), normalized)
+        // RLS learns the full model: baseline + grade + wind, jointly.
+        rls.update(features(speedKmh, conditions), normalized)
     }
 
-    fun predict(speedKmh: Double, tempC: Double? = null): Estimate {
+    fun predict(speedKmh: Double, tempC: Double? = null, conditions: Conditions = Conditions()): Estimate {
         val tempFactor = temperatureConsumptionFactor(tempC)
+        val v = speedKmh.coerceIn(0.0, 100.0)
+        val extra = conditionsExtra(conditions, v)
         val bin = bins[binIndex(speedKmh)]
         val learnedBin = bin?.takeIf { it.observations >= minObservationsPerBin }?.value
-        if (learnedBin != null) {
-            return Estimate(learnedBin * tempFactor, Source.LEARNED)
+        val base = when {
+            learnedBin != null -> learnedBin
+            rls.samples >= minRlsSamples -> rls.predict(flatFeatures(v)).coerceAtLeast(1.0)
+            else -> priorWhPerKm(v)
         }
-        if (rls.samples >= minRlsSamples) {
-            val v = speedKmh.coerceIn(0.0, 100.0)
-            val fitted = rls.predict(doubleArrayOf(1.0, v, v * v)).coerceAtLeast(1.0)
-            return Estimate(fitted * tempFactor, Source.LEARNED)
-        }
-        return Estimate(priorWhPerKm(speedKmh) * tempFactor, Source.PRIOR)
+        val source = if (learnedBin != null || rls.samples >= minRlsSamples) Source.LEARNED else Source.PRIOR
+        return Estimate((base + extra).coerceAtLeast(1.0) * tempFactor, source)
     }
 
     fun observationsInBin(speedKmh: Double): Int = bins[binIndex(speedKmh)]?.observations ?: 0
@@ -112,10 +126,35 @@ class ConsumptionModel(
         }
     }
 
+    /** Grade + wind correction in Wh/km (learned when the fit is warm). */
+    private fun conditionsExtra(conditions: Conditions, speedKmh: Double): Double {
+        val slope = conditions.slopePct.coerceIn(-30.0, 30.0)
+        val w = conditions.windAlongKmh.coerceIn(-100.0, 100.0)
+        return if (rls.samples >= minRlsSamples) {
+            rls.predict(doubleArrayOf(0.0, 0.0, 0.0, slope, speedKmh * w, w * w))
+        } else {
+            PRIOR_SLOPE * slope + PRIOR_WIND_CROSS * speedKmh * w + PRIOR_WIND_SQ * w * w
+        }
+    }
+
+    private fun flatFeatures(speedKmh: Double): DoubleArray = features(speedKmh, Conditions())
+
+    private fun features(speedKmh: Double, conditions: Conditions): DoubleArray {
+        val v = speedKmh.coerceIn(0.0, 100.0)
+        val w = conditions.windAlongKmh.coerceIn(-100.0, 100.0)
+        val slope = conditions.slopePct.coerceIn(-30.0, 30.0)
+        return doubleArrayOf(1.0, v, v * v, slope, v * w, w * w)
+    }
+
     companion object {
         const val MIN_LEARN_SPEED_KMH = 5.0
         private const val BIN_WIDTH_KMH = 5.0
         private const val DEFAULT_SIGMA = 0.25
+
+        // Physics priors for the grade/wind corrections (Wh/km per unit).
+        private const val PRIOR_SLOPE = 2.5          // per 1% gradient (~90 kg rider)
+        private const val PRIOR_WIND_CROSS = 0.016   // 2 * drag coefficient
+        private const val PRIOR_WIND_SQ = 0.008      // drag coefficient
 
         fun binIndex(speedKmh: Double): Int =
             (speedKmh.coerceAtLeast(0.0) / BIN_WIDTH_KMH).toInt()

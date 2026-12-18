@@ -60,6 +60,19 @@ class RangeEstimatorTest {
     }
 
     @Test
+    fun `uphill riding shortens the range estimate`() {
+        val flatEngine = estimator()
+        val hillEngine = estimator()
+        for (i in 0..10) {
+            flatEngine.onTick(Telemetry(timestampMs = i * 1_000L, powerW = 400.0, speedKmh = 20.0))
+            hillEngine.onTick(Telemetry(timestampMs = i * 1_000L, powerW = 600.0, speedKmh = 20.0, slopePct = 5.0))
+        }
+        // Climbing at 20 km/h costs 600 W == 30 Wh/km vs 20 Wh/km on the flat.
+        assertThat(hillEngine.estimate().rangeKm).isLessThan(flatEngine.estimate().rangeKm)
+        assertThat(hillEngine.estimate().whPerKm).isWithin(0.5).of(30.0)
+    }
+
+    @Test
     fun `cold weather derates usable battery energy`() {
         val engine = estimator()
         for (i in 0..10) {

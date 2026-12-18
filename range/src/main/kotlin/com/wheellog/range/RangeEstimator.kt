@@ -28,23 +28,28 @@ class RangeEstimator(
 
     private var lastSpeedKmh = 0.0
     private var lastTempC: Double? = null
+    private var lastAirTempC: Double? = null
+    private var lastConditions = ConsumptionModel.Conditions()
 
     /** Feed every telemetry tick; returns the fresh estimate. */
     fun onTick(t: Telemetry): RangeEstimate {
         battery.update(t)
+        val conditions = ConsumptionModel.Conditions(t.slopePct, t.windAlongKmh)
         // Learn instantaneous consumption while riding (W / kmh == Wh/km),
         // normalized by the temperature factor of the observation.
         if (t.speedKmh > ConsumptionModel.MIN_LEARN_SPEED_KMH && t.powerW > 0.0) {
-            consumption.observe(t.speedKmh, t.powerW / t.speedKmh, t.tempC)
+            consumption.observe(t.speedKmh, t.powerW / t.speedKmh, t.airTempC ?: t.tempC, conditions)
         }
         if (t.speedKmh > 0.0) lastSpeedKmh = t.speedKmh
         if (t.tempC != null) lastTempC = t.tempC
+        if (t.airTempC != null) lastAirTempC = t.airTempC
+        lastConditions = conditions
         return estimate()
     }
 
     fun estimate(): RangeEstimate {
         val speed = if (lastSpeedKmh >= ConsumptionModel.MIN_LEARN_SPEED_KMH) lastSpeedKmh else fallbackSpeedKmh
-        val predicted = consumption.predict(speed, lastTempC)
+        val predicted = consumption.predict(speed, lastAirTempC ?: lastTempC, lastConditions)
         val usableWh = battery.usableWh(lastTempC)
         val rangeKm = if (predicted.whPerKm > 0) usableWh / predicted.whPerKm else 0.0
         // 95% band from the tracked prediction error of the consumption model.

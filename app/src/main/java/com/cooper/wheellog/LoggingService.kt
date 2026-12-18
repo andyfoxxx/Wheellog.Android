@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import com.cooper.wheellog.data.TripDao
+import com.cooper.wheellog.range.RangeEngineBridge
 import com.cooper.wheellog.utils.Constants
 import com.cooper.wheellog.utils.FileUtil
 import com.cooper.wheellog.utils.NotificationUtil
@@ -270,6 +271,13 @@ class LoggingService : Service() {
                 if (mLastLocation != null) mLocationDistance += mLastLocation!!.distanceTo(mLocation!!)
                     .toDouble()
                 mLastLocation = mLocation
+                RangeEngineBridge.onLocation(
+                    mLocation!!.latitude,
+                    mLocation!!.longitude,
+                    mLocation!!.altitude,
+                    mLocation!!.bearing,
+                    WheelData.getInstance().distance.toDouble()
+                )
             }
             LocationDataString = String.format(
                 Locale.US, "%s,%s,%s,%s,%s,%.0f,",

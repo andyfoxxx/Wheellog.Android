@@ -63,6 +63,49 @@ class ConsumptionModelTest {
     }
 
     @Test
+    fun `priors add grade and wind corrections`() {
+        val model = ConsumptionModel()
+        val flat = model.predict(20.0).whPerKm
+        val uphill = model.predict(20.0, conditions = ConsumptionModel.Conditions(slopePct = 5.0)).whPerKm
+        val downhill = model.predict(20.0, conditions = ConsumptionModel.Conditions(slopePct = -5.0)).whPerKm
+        // +-5% gradient is worth PRIOR_SLOPE * 5 = 12.5 Wh/km.
+        assertThat(uphill - flat).isWithin(0.01).of(12.5)
+        assertThat(flat - downhill).isWithin(0.01).of(12.5)
+
+        val headwind = model.predict(20.0, conditions = ConsumptionModel.Conditions(windAlongKmh = 20.0)).whPerKm
+        val tailwind = model.predict(20.0, conditions = ConsumptionModel.Conditions(windAlongKmh = -20.0)).whPerKm
+        // 20 km/h headwind: 0.016*v*w + 0.008*w^2 = 6.4 + 3.2 = 9.6 Wh/km.
+        assertThat(headwind - flat).isWithin(0.01).of(9.6)
+        assertThat(flat - tailwind).isWithin(0.01).of(3.2)
+    }
+
+    @Test
+    fun `rls fits grade and wind coefficients from data`() {
+        // Bins disabled -> the pure RLS path answers at any speed.
+        val model = ConsumptionModel(minRlsSamples = 30, minObservationsPerBin = 1000)
+        val random = java.util.Random(11)
+        fun truth(v: Double, slope: Double, w: Double) =
+            6.0 + 0.4 * v + 0.01 * v * v + 2.2 * slope + 0.018 * v * w + 0.007 * w * w
+
+        for (i in 0 until 800) {
+            val v = 10.0 + random.nextDouble() * 30.0
+            val slope = -8.0 + random.nextDouble() * 16.0
+            val w = -20.0 + random.nextDouble() * 40.0
+            model.observe(v, truth(v, slope, w), tempC = 20.0, conditions = ConsumptionModel.Conditions(slope, w))
+        }
+
+        for ((v, slope, w) in listOf(
+            Triple(25.0, 5.0, 10.0),
+            Triple(35.0, -6.0, -15.0),
+            Triple(15.0, 0.0, 0.0),
+        )) {
+            val expected = truth(v, slope, w)
+            val actual = model.predict(v, tempC = 20.0, conditions = ConsumptionModel.Conditions(slope, w)).whPerKm
+            assertThat(actual).isWithin(maxOf(2.0, expected * 0.1)).of(expected)
+        }
+    }
+
+    @Test
     fun `prediction error tracking narrows the confidence band`() {
         val model = ConsumptionModel()
         val random = java.util.Random(3)

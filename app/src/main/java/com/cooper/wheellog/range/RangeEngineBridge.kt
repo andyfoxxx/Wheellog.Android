@@ -5,6 +5,7 @@ import com.cooper.wheellog.WheelData
 import com.wheellog.range.BatteryModel
 import com.wheellog.range.RangeEngine
 import com.wheellog.range.RangeEstimator
+import com.wheellog.range.SlopeTracker
 import com.wheellog.range.Telemetry
 import org.koin.java.KoinJavaComponent
 import timber.log.Timber
@@ -24,6 +25,14 @@ object RangeEngineBridge {
 
     private val engine = RangeEngine(FileProfileStore())
     private val lastEstimate = AtomicReference<RangeEstimator.RangeEstimate?>(null)
+    private val slopeTracker = SlopeTracker()
+
+    @Volatile
+    private var slopePct = 0.0
+    @Volatile
+    private var windAlongKmh = 0.0
+    @Volatile
+    private var airTempC: Double? = null
 
     private class FileProfileStore : RangeEngine.ProfileStore {
         override fun load(key: String): String? = runCatching {
@@ -66,10 +75,29 @@ object RangeEngineBridge {
                     currentA = wd.currentDouble,
                     speedKmh = wd.speedDouble,
                     tempC = wd.temperature.takeIf { it != 0 }?.toDouble(),
+                    airTempC = airTempC,
+                    slopePct = slopePct,
+                    windAlongKmh = windAlongKmh,
                 ),
             )
             lastEstimate.set(estimate)
         }.onFailure { Timber.e(it, "[range] telemetry update failed") }
+    }
+
+    /**
+     * GPS fix from the logging service: road gradient (from altitude over
+     * wheel distance) and weather-based wind/air temperature.
+     */
+    @JvmStatic
+    fun onLocation(latitude: Double, longitude: Double, altitude: Double, bearingDeg: Float, distanceM: Double) {
+        runCatching {
+            slopePct = slopeTracker.update(distanceM, altitude)
+            val weather = WeatherProvider.current(latitude, longitude)
+            if (weather != null) {
+                airTempC = weather.airTempC
+                windAlongKmh = WeatherProvider.windAlongKmh(weather, bearingDeg.toDouble())
+            }
+        }.onFailure { Timber.w(it, "[range] location update failed") }
     }
 
     /** Wheel disconnected or data reset: persist the learned profile. */
@@ -77,6 +105,8 @@ object RangeEngineBridge {
     fun onReset(wd: WheelData) {
         val serial = wd.serial.orEmpty()
         lastEstimate.set(null)
+        slopeTracker.reset()
+        slopePct = 0.0
         if (serial.isEmpty()) return
         runCatching { engine.detach(serial) }
             .onFailure { Timber.e(it, "[range] detach failed") }
