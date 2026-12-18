@@ -69,6 +69,14 @@ private fun extractRestSamples(
 private const val REST_MIN_MS = 15_000L
 private const val REST_MAX_W = 30.0
 
+/** Spec-verified pack presets, keyed by detected cell count. */
+private data class PackSpec(val name: String, val capacityWh: Double)
+
+private val PACK_PRESETS = mapOf(
+    32 to PackSpec("InMotion V14 Adventure (32s4p Samsung 50S, 2400 Wh)", 2400.0),
+    20 to PackSpec("InMotion V8S (20s2p LG, 728 Wh)", 728.0),
+)
+
 /**
  * CLI: replay WheelLog ride logs through the range engine and print metrics.
  *
@@ -134,15 +142,17 @@ fun main(args: Array<String>) {
         // charges and capacity is overestimated. Kept as advisory until then.
         val restSamples = restRaw.map { it.copy(voltagePerCell = it.voltagePerCell / cellCount) }
         val calibration = OcvCalibrator.calibrate(restSamples)
-        val capacityWh = capacityFitWh
+        val preset = PACK_PRESETS[cellCount]
+        val capacityWh = preset?.capacityWh ?: capacityFitWh
         val ocvCurve = OcvCurve.NMC
 
         println("\n=== $wheel ===")
         println(
             String.format(
                 Locale.US,
-                "rides: %d (%d moving), capacity: %.0f Wh (level-fit %.0f Wh), cells: %d",
-                rides.size, moving.size, capacityWh, capacityFitWh, cellCount
+                "rides: %d (%d moving), capacity: %.0f Wh (level-fit %.0f Wh), cells: %d, pack: %s",
+                rides.size, moving.size, capacityWh, capacityFitWh, cellCount,
+                preset?.name ?: "unknown - level-fit used"
             )
         )
         if (calibration != null) {
@@ -157,8 +167,21 @@ fun main(args: Array<String>) {
             println("OCV calibration: not enough rest points")
         }
 
+        // Empirical display->SOC curve from the logs (rides starting near full).
+        val displayCurve = DisplayCurve.fromRides(moving.map { it.second }, capacityWh)
+        if (displayCurve != null) {
+            val points = listOf(100, 90, 75, 50, 25, 15, 10, 5).joinToString(", ") { level ->
+                String.format(Locale.US, "%d%%=%.0f%%", level, displayCurve.socFor(level) * 100)
+            }
+            println("display curve (level=true SOC): $points")
+        } else {
+            println("display curve: not enough full-start rides - level used as SOC")
+        }
+
         val runner = ReplayRunner(
-            BatteryModel.Config(cellCount = cellCount, capacityWh = capacityWh, ocvCurve = ocvCurve)
+            BatteryModel.Config(cellCount = cellCount, capacityWh = capacityWh, ocvCurve = ocvCurve),
+            useSlope = true,
+            displayCurve = displayCurve,
         )
         val results = moving.map { (name, ticks) -> runner.replay(name, ticks) }
 
@@ -200,7 +223,8 @@ fun main(args: Array<String>) {
         println(
             String.format(
                 Locale.US,
-                "SOC model vs wheel battery_level: MAE %.1f%%, bias %+.1f%% (%d ticks)",
+                "SOC model vs %s: MAE %.1f%%, bias %+.1f%% (%d ticks)",
+                if (displayCurve != null) "true SOC (display-corrected)" else "wheel battery_level",
                 if (socCount == 0) Double.NaN else results.sumOf { it.socMae * it.socErrors.size } / socCount,
                 if (socCount == 0) Double.NaN else results.sumOf { it.socBias * it.socErrors.size } / socCount,
                 socCount,

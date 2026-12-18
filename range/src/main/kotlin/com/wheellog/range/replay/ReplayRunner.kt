@@ -15,6 +15,8 @@ import com.wheellog.range.Telemetry
 class ReplayRunner(
     private val batteryConfig: BatteryModel.Config,
     private val useSlope: Boolean = true,
+    /** Empirical display->SOC curve; when null the display level is used as SOC. */
+    private val displayCurve: DisplayCurve? = null,
 ) {
 
     data class SegmentForecast(
@@ -74,8 +76,10 @@ class ReplayRunner(
 
         val first = ticks.firstOrNull()
         if (first != null) {
-            // Start the model from the wheel's own SOC at the ride start.
-            estimator.battery.reset(first.telemetry.timestampMs, first.batteryLevel / 100.0)
+            // Start the model from the wheel's SOC at the ride start -
+            // corrected for the non-linear display when the curve is known.
+            val initialSoc = displayCurve?.socFor(first.batteryLevel) ?: (first.batteryLevel / 100.0)
+            estimator.battery.reset(first.telemetry.timestampMs, initialSoc)
         }
 
         val distanceEnd = ticks.lastOrNull()?.distanceM ?: 0.0
@@ -113,7 +117,7 @@ class ReplayRunner(
                     slopePct = slopePct,
                 )
             )
-            socErrors.add((estimate.socPercent - tick.batteryLevel).toDouble())
+            socErrors.add(estimate.socPercent - (displayCurve?.socFor(tick.batteryLevel) ?: tick.batteryLevel / 100.0) * 100.0)
 
             // Range checkpoints when the wheel's battery level drops past a mark.
             if (lastBatteryLevel >= 0 && tick.batteryLevel < lastBatteryLevel) {
