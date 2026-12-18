@@ -34,7 +34,8 @@ import kotlin.math.roundToInt
  * watch app and can raise it remotely.
  *
  * Transport notes:
- * - one telemetry frame per second ([TelemetryFrame] v1, hex envelope), see
+ * - one telemetry frame per second on wheel ticks ([TelemetryFrame] v1, hex
+ *   envelope) plus a 0.2 Hz keep-alive when ticks are idle, see
  *   docs/03-huawei-d2-watch-session.md, section 4;
  * - reverse channel (watch -> phone): [CMD_HORN], [CMD_LIGHT], [CMD_PAGE_NEXT],
  *   [CMD_PING] (answered with [CMD_PONG]).
@@ -74,6 +75,18 @@ class HuaweiWear(private val context: Context) {
             // The watch app did not answer the ping: try to raise it remotely.
             if (!isConnected) {
                 wakeRemoteApp()
+            }
+        }
+        // Keep-alive: 0.2 Hz frames when no telemetry ticks are flowing
+        // (e.g. no wheel connected), so the watch link state stays fresh.
+        backgroundScope.launch {
+            while (true) {
+                delay(KEEP_ALIVE_INTERVAL_MS)
+                val now = System.currentTimeMillis()
+                if (isConnected && now - lastFrameSentAt >= KEEP_ALIVE_INTERVAL_MS) {
+                    lastFrameSentAt = now
+                    sendText(buildFrame().encodeHex())
+                }
             }
         }
     }
@@ -274,6 +287,7 @@ class HuaweiWear(private val context: Context) {
         private const val SEND_OK = 207
         private const val SEND_FAIL = 206
         private const val FRAME_INTERVAL_MS = 1000L
+        private const val KEEP_ALIVE_INTERVAL_MS = 5000L
         private const val PING_INTERVAL_MS = 5000L
         private const val WAKE_TIMEOUT_MS = 1500L
     }
