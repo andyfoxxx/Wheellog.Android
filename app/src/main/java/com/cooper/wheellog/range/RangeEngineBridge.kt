@@ -3,6 +3,10 @@ package com.cooper.wheellog.range
 import android.content.Context
 import com.cooper.wheellog.WheelData
 import com.wheellog.range.BatteryModel
+import com.wheellog.range.DisplayLearner
+import com.wheellog.range.DisplayModelCodec
+import com.wheellog.range.OcvCurve
+import com.wheellog.range.PackPresets
 import com.wheellog.range.RangeEngine
 import com.wheellog.range.RangeEstimator
 import com.wheellog.range.SlopeTracker
@@ -14,18 +18,22 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * App-side glue between [WheelData] and the pure-Kotlin range engine:
- * feeds telemetry ticks, keeps one session per wheel serial number and
- * persists the learned consumption profile to app storage.
+ * feeds telemetry ticks, keeps one session per wheel serial number,
+ * persists the learned consumption profile and the display->SOC curve,
+ * and initializes the battery model from the wheel's (non-linear) display.
  */
 object RangeEngineBridge {
 
     private const val MODELS_DIR = "range_models"
     private const val DEFAULT_CAPACITY_WH = 1200.0
     private const val DEFAULT_CELL_COUNT = 20
+    private const val DISPLAY_KEY_PREFIX = "display:"
 
-    private val engine = RangeEngine(FileProfileStore())
+    private val store = FileProfileStore()
+    private val engine = RangeEngine(store)
     private val lastEstimate = AtomicReference<RangeEstimator.RangeEstimate?>(null)
     private val slopeTracker = SlopeTracker()
+    private val displayLearners = HashMap<String, DisplayLearner>()
 
     @Volatile
     private var slopePct = 0.0
@@ -61,15 +69,30 @@ object RangeEngineBridge {
         val serial = wd.serial.orEmpty()
         if (serial.isEmpty()) return
         runCatching {
+            val cells = if (cellCount > 0) cellCount else DEFAULT_CELL_COUNT
+            val preset = PackPresets.byCellCount(cells)
             val config = BatteryModel.Config(
-                cellCount = if (cellCount > 0) cellCount else DEFAULT_CELL_COUNT,
-                capacityWh = if (capacityWh > 0) capacityWh.toDouble() else DEFAULT_CAPACITY_WH,
+                cellCount = cells,
+                capacityWh = preset?.capacityWh
+                    ?: if (capacityWh > 0) capacityWh.toDouble() else DEFAULT_CAPACITY_WH,
+                ocvCurve = preset?.ocvCurve ?: OcvCurve.NMC,
             )
+
+            val timestampMs = System.currentTimeMillis()
+            val level = wd.batteryLevel
+            val learner = learnerFor(serial, config.capacityWh)
+            learner.onTick(level, wd.powerDouble, timestampMs)
+
+            // The display is non-linear: map the wheel's percent to the true
+            // SOC for the model start; plain level until the curve is learned.
+            val initialSoc = learner.curve()?.socFor(level)
+                ?: (level / 100.0).takeIf { level in 1..100 }
+
             val estimate = engine.onTick(
                 serial,
                 config,
                 Telemetry(
-                    timestampMs = System.currentTimeMillis(),
+                    timestampMs = timestampMs,
                     powerW = wd.powerDouble,
                     voltageV = wd.voltageDouble,
                     currentA = wd.currentDouble,
@@ -79,6 +102,7 @@ object RangeEngineBridge {
                     slopePct = slopePct,
                     windAlongKmh = windAlongKmh,
                 ),
+                initialSocFraction = initialSoc,
             )
             lastEstimate.set(estimate)
         }.onFailure { Timber.e(it, "[range] telemetry update failed") }
@@ -100,7 +124,7 @@ object RangeEngineBridge {
         }.onFailure { Timber.w(it, "[range] location update failed") }
     }
 
-    /** Wheel disconnected or data reset: persist the learned profile. */
+    /** Wheel disconnected or data reset: persist what was learned. */
     @JvmStatic
     fun onReset(wd: WheelData) {
         val serial = wd.serial.orEmpty()
@@ -108,9 +132,28 @@ object RangeEngineBridge {
         slopeTracker.reset()
         slopePct = 0.0
         if (serial.isEmpty()) return
-        runCatching { engine.detach(serial) }
-            .onFailure { Timber.e(it, "[range] detach failed") }
+        runCatching {
+            engine.detach(serial)
+            val learner = synchronized(displayLearners) { displayLearners.remove(serial) }
+            if (learner != null) {
+                learner.onRideEnd()
+                store.save(DISPLAY_KEY_PREFIX + serial, DisplayModelCodec.encode(learner.toState()))
+            }
+        }.onFailure { Timber.e(it, "[range] detach failed") }
     }
+
+    private fun learnerFor(serial: String, capacityWh: Double): DisplayLearner =
+        synchronized(displayLearners) {
+            displayLearners.getOrPut(serial) {
+                DisplayLearner(capacityWh).also { learner ->
+                    runCatching {
+                        store.load(DISPLAY_KEY_PREFIX + serial)?.let { text ->
+                            learner.restore(DisplayModelCodec.decode(text))
+                        }
+                    }
+                }
+            }
+        }
 
     /** Last estimated remaining range in km, or null before the first tick. */
     @JvmStatic

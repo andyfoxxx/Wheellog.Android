@@ -1,8 +1,10 @@
 package com.wheellog.range.replay
 
 import com.wheellog.range.BatteryModel
+import com.wheellog.range.DisplayLearner
 import com.wheellog.range.OcvCalibrator
 import com.wheellog.range.OcvCurve
+import com.wheellog.range.PackPresets
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -69,14 +71,6 @@ private fun extractRestSamples(
 private const val REST_MIN_MS = 15_000L
 private const val REST_MAX_W = 30.0
 
-/** Spec-verified pack presets, keyed by detected cell count. */
-private data class PackSpec(val name: String, val capacityWh: Double)
-
-private val PACK_PRESETS = mapOf(
-    32 to PackSpec("InMotion V14 Adventure (32s4p Samsung 50S, 2400 Wh)", 2400.0),
-    20 to PackSpec("InMotion V8S (20s2p LG, 728 Wh)", 728.0),
-)
-
 /**
  * CLI: replay WheelLog ride logs through the range engine and print metrics.
  *
@@ -142,7 +136,7 @@ fun main(args: Array<String>) {
         // charges and capacity is overestimated. Kept as advisory until then.
         val restSamples = restRaw.map { it.copy(voltagePerCell = it.voltagePerCell / cellCount) }
         val calibration = OcvCalibrator.calibrate(restSamples)
-        val preset = PACK_PRESETS[cellCount]
+        val preset = PackPresets.byCellCount(cellCount)
         val capacityWh = preset?.capacityWh ?: capacityFitWh
         val ocvCurve = OcvCurve.NMC
 
@@ -168,7 +162,14 @@ fun main(args: Array<String>) {
         }
 
         // Empirical display->SOC curve from the logs (rides starting near full).
-        val displayCurve = DisplayCurve.fromRides(moving.map { it.second }, capacityWh)
+        val displayLearner = DisplayLearner(capacityWh)
+        for ((_, ticks) in moving) {
+            for (tick in ticks) {
+                displayLearner.onTick(tick.batteryLevel, tick.telemetry.powerW, tick.telemetry.timestampMs)
+            }
+            displayLearner.onRideEnd()
+        }
+        val displayCurve = displayLearner.curve()
         if (displayCurve != null) {
             val points = listOf(100, 90, 75, 50, 25, 15, 10, 5).joinToString(", ") { level ->
                 String.format(Locale.US, "%d%%=%.0f%%", level, displayCurve.socFor(level) * 100)

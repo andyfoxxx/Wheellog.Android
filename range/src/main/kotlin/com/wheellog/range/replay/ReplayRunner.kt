@@ -2,6 +2,7 @@ package com.wheellog.range.replay
 
 import com.wheellog.range.BatteryModel
 import com.wheellog.range.ConsumptionModel
+import com.wheellog.range.DisplayCurve
 import com.wheellog.range.RangeEstimator
 import com.wheellog.range.SlopeTracker
 import com.wheellog.range.Telemetry

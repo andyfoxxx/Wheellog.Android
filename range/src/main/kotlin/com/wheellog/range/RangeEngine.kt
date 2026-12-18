@@ -19,12 +19,19 @@ class RangeEngine(private val store: ProfileStore? = null) {
 
     /** Create or fetch the session for [key], restoring the learned profile. */
     @Synchronized
-    fun session(key: String, batteryConfig: BatteryModel.Config): RangeEstimator =
-        sessionInternal(key, batteryConfig).estimator
+    fun session(key: String, batteryConfig: BatteryModel.Config, initialSocFraction: Double? = null): RangeEstimator =
+        sessionInternal(key, batteryConfig, initialSocFraction).estimator
 
-    private fun sessionInternal(key: String, batteryConfig: BatteryModel.Config): Session =
+    private fun sessionInternal(
+        key: String,
+        batteryConfig: BatteryModel.Config,
+        initialSocFraction: Double? = null,
+    ): Session =
         sessions.getOrPut(key) {
             val estimator = RangeEstimator(batteryConfig)
+            if (initialSocFraction != null) {
+                estimator.battery.reset(0L, initialSocFraction)
+            }
             store?.load(key)?.let { text ->
                 RangeModelCodec.decode(text)?.let { state ->
                     runCatching { estimator.consumption.restore(state) }
@@ -38,8 +45,9 @@ class RangeEngine(private val store: ProfileStore? = null) {
         key: String,
         batteryConfig: BatteryModel.Config,
         t: Telemetry,
+        initialSocFraction: Double? = null,
     ): RangeEstimator.RangeEstimate {
-        val session = sessionInternal(key, batteryConfig)
+        val session = sessionInternal(key, batteryConfig, initialSocFraction)
         session.ticks++
         if (session.ticks % PERSIST_EVERY_TICKS == 0) persistLocked(key, session)
         return session.estimator.onTick(t)
