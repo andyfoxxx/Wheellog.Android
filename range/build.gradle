@@ -17,3 +17,13 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'com.google.truth:truth:1.4.5'
 }
+
+tasks.register('replay', JavaExec) {
+    group = 'verification'
+    description = 'Replay WheelLog ride logs through the range engine (-PlogsDir=...)'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.wheellog.range.replay.ReplayMainKt'
+    if (project.hasProperty('logsDir')) {
+        args project.property('logsDir')
+    }
+}

@@ -27,6 +27,11 @@ class RlsFitter(
         require(lambda in 0.0..1.0) { "lambda must be 0..1" }
     }
 
+    companion object {
+        private const val THETA_LIMIT = 1e6
+        private const val P_LIMIT = 1e12
+    }
+
     /** One RLS step: observe [target] explained by [features]. */
     fun update(features: DoubleArray, target: Double) {
         require(features.size == n) { "expected $n features, got ${features.size}" }
@@ -40,18 +45,20 @@ class RlsFitter(
         }
         var denom = lambda
         for (j in 0 until n) denom += features[j] * pPhi[j]
-        if (denom <= 0.0) return
+        if (denom < 1e-9) return
         val k = DoubleArray(n) { pPhi[it] / denom }
 
         var prediction = 0.0
         for (j in 0 until n) prediction += features[j] * theta[j]
         val error = target - prediction
-        for (j in 0 until n) theta[j] += k[j] * error
+        for (j in 0 until n) theta[j] = (theta[j] + k[j] * error).coerceIn(-THETA_LIMIT, THETA_LIMIT)
 
-        // P = (P - k*phi^T*P) / lambda  (P stays symmetric)
+        // P = (P - k*phi^T*P) / lambda, kept symmetric against drift.
         for (i in 0 until n) {
-            for (j in 0 until n) {
-                p[i][j] = (p[i][j] - k[i] * pPhi[j]) / lambda
+            for (j in i until n) {
+                val value = ((p[i][j] - k[i] * pPhi[j]) / lambda).coerceIn(-P_LIMIT, P_LIMIT)
+                p[i][j] = value
+                p[j][i] = value
             }
         }
         samples++

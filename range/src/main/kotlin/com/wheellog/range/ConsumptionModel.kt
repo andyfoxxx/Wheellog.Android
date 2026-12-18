@@ -51,7 +51,7 @@ class ConsumptionModel(
     }
 
     private val bins = HashMap<Int, Bin>()
-    private val rls = RlsFitter(doubleArrayOf(7.0, 0.35, 0.008, 2.5, 0.016, 0.008), lambda = forgettingFactor)
+    private val rls = RlsFitter(doubleArrayOf(7.0, 10.5, 7.2, 25.0, 4.8, 0.8), lambda = forgettingFactor)
 
     /** EWMA of squared relative prediction error (for the confidence band). */
     private var errorSqEwma: Double = DEFAULT_SIGMA * DEFAULT_SIGMA
@@ -66,7 +66,7 @@ class ConsumptionModel(
      */
     fun observe(speedKmh: Double, whPerKm: Double, tempC: Double? = null, conditions: Conditions = Conditions()) {
         if (speedKmh < MIN_LEARN_SPEED_KMH || whPerKm <= 0.0 || !whPerKm.isFinite()) return
-        val normalized = whPerKm / temperatureConsumptionFactor(tempC)
+        val normalized = (whPerKm / temperatureConsumptionFactor(tempC)).coerceIn(1.0, MAX_WH_PER_KM)
         if (!normalized.isFinite()) return
 
         // Track the prediction error of the model *before* it learns this sample.
@@ -77,16 +77,14 @@ class ConsumptionModel(
         }
 
         // Speed bins learn the flat/calm baseline (conditions stripped).
-        val flatTarget = normalized - conditionsExtra(conditions, speedKmh)
-        if (flatTarget > 0.0) {
-            val bin = bins.getOrPut(binIndex(speedKmh)) { Bin() }
-            if (bin.observations == 0) {
-                bin.value = flatTarget
-            } else {
-                bin.value += ewmaAlpha * (flatTarget - bin.value)
-            }
-            bin.observations++
+        val flatTarget = (normalized - conditionsExtra(conditions, speedKmh)).coerceIn(1.0, MAX_WH_PER_KM)
+        val bin = bins.getOrPut(binIndex(speedKmh)) { Bin() }
+        if (bin.observations == 0) {
+            bin.value = flatTarget
+        } else {
+            bin.value += ewmaAlpha * (flatTarget - bin.value)
         }
+        bin.observations++
 
         // RLS learns the full model: baseline + grade + wind, jointly.
         rls.update(features(speedKmh, conditions), normalized)
@@ -104,7 +102,8 @@ class ConsumptionModel(
             else -> priorWhPerKm(v)
         }
         val source = if (learnedBin != null || rls.samples >= minRlsSamples) Source.LEARNED else Source.PRIOR
-        return Estimate((base + extra).coerceAtLeast(1.0) * tempFactor, source)
+        val whPerKm = (base + extra).coerceIn(1.0, MAX_WH_PER_KM) * tempFactor
+        return Estimate(whPerKm, source)
     }
 
     fun observationsInBin(speedKmh: Double): Int = bins[binIndex(speedKmh)]?.observations ?: 0
@@ -131,7 +130,7 @@ class ConsumptionModel(
         val slope = conditions.slopePct.coerceIn(-30.0, 30.0)
         val w = conditions.windAlongKmh.coerceIn(-100.0, 100.0)
         return if (rls.samples >= minRlsSamples) {
-            rls.predict(doubleArrayOf(0.0, 0.0, 0.0, slope, speedKmh * w, w * w))
+            rls.predict(doubleArrayOf(0.0, 0.0, 0.0, slope / SLOPE_SCALE, speedKmh * w / VW_SCALE, w * w / WW_SCALE))
         } else {
             PRIOR_SLOPE * slope + PRIOR_WIND_CROSS * speedKmh * w + PRIOR_WIND_SQ * w * w
         }
@@ -139,17 +138,39 @@ class ConsumptionModel(
 
     private fun flatFeatures(speedKmh: Double): DoubleArray = features(speedKmh, Conditions())
 
+    /**
+     * RLS feature vector. Components are scaled to comparable magnitudes
+     * (O(1..10)) — unscaled v^2 in the thousands makes the fit numerically
+     * unstable over long rides.
+     */
     private fun features(speedKmh: Double, conditions: Conditions): DoubleArray {
         val v = speedKmh.coerceIn(0.0, 100.0)
         val w = conditions.windAlongKmh.coerceIn(-100.0, 100.0)
         val slope = conditions.slopePct.coerceIn(-30.0, 30.0)
-        return doubleArrayOf(1.0, v, v * v, slope, v * w, w * w)
+        val vScaled = v / SPEED_SCALE
+        return doubleArrayOf(
+            1.0,
+            vScaled,
+            vScaled * vScaled,
+            slope / SLOPE_SCALE,
+            v * w / VW_SCALE,
+            w * w / WW_SCALE,
+        )
     }
 
     companion object {
         const val MIN_LEARN_SPEED_KMH = 5.0
         private const val BIN_WIDTH_KMH = 5.0
         private const val DEFAULT_SIGMA = 0.25
+
+        /** Hard sanity cap for Wh/km values (low-speed power spikes excluded). */
+        const val MAX_WH_PER_KM = 300.0
+
+        // Feature scaling factors (see features()).
+        private const val SPEED_SCALE = 30.0
+        private const val SLOPE_SCALE = 10.0
+        private const val VW_SCALE = 300.0
+        private const val WW_SCALE = 100.0
 
         // Physics priors for the grade/wind corrections (Wh/km per unit).
         private const val PRIOR_SLOPE = 2.5          // per 1% gradient (~90 kg rider)
