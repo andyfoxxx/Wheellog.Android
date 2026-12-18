@@ -1,0 +1,67 @@
+package com.wheellog.range
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+
+class RangeEstimatorTest {
+
+    private fun estimator() = RangeEstimator(
+        batteryConfig = BatteryModel.Config(
+            cellCount = 20,
+            capacityWh = 1000.0,
+            ocvCorrectionGain = 0.0,
+        )
+    )
+
+    @Test
+    fun `estimate falls back to the prior before any ride data`() {
+        val estimate = estimator().estimate()
+        // prior(15 km/h) = 7 + 0.35*15 + 0.008*225 = 14.05 Wh/km -> 71.2 km.
+        assertThat(estimate.consumptionSource).isEqualTo(ConsumptionModel.Source.PRIOR)
+        assertThat(estimate.whPerKm).isWithin(0.01).of(14.05)
+        assertThat(estimate.rangeKm).isWithin(0.2).of(71.2)
+        assertThat(estimate.rangeSafeKm).isWithin(0.2).of(56.9)
+    }
+
+    @Test
+    fun `learning real consumption adapts the range`() {
+        val engine = estimator()
+        var last: RangeEstimator.RangeEstimate? = null
+        for (i in 0 until 10) {
+            // Riding 20 km/h at 400 W == observed 20 Wh/km.
+            last = engine.onTick(
+                Telemetry(
+                    timestampMs = i * 1_000L,
+                    powerW = 400.0,
+                    voltageV = 75.0,
+                    currentA = 5.3,
+                    speedKmh = 20.0,
+                )
+            )
+        }
+        checkNotNull(last)
+        assertThat(last.consumptionSource).isEqualTo(ConsumptionModel.Source.LEARNED)
+        assertThat(last.whPerKm).isWithin(0.2).of(20.0)
+        // ~999 Wh usable at 20 Wh/km == ~50 km, safe range is 50/1.25 == 40 km.
+        assertThat(last.rangeKm).isWithin(0.5).of(50.0)
+        assertThat(last.rangeSafeKm).isWithin(0.5).of(40.0)
+    }
+
+    @Test
+    fun `cold weather shrinks the range twice - battery and consumption`() {
+        val engine = estimator()
+        engine.onTick(Telemetry(timestampMs = 0L, powerW = 400.0, speedKmh = 20.0, tempC = 0.0))
+        for (i in 1..10) {
+            engine.onTick(Telemetry(timestampMs = i * 1_000L, powerW = 400.0, speedKmh = 20.0, tempC = 0.0))
+        }
+        val cold = engine.estimate()
+        val warmEngine = estimator()
+        for (i in 0..10) {
+            warmEngine.onTick(Telemetry(timestampMs = i * 1_000L, powerW = 400.0, speedKmh = 20.0, tempC = 20.0))
+        }
+        val warm = warmEngine.estimate()
+        assertThat(cold.rangeKm).isLessThan(warm.rangeKm)
+        // usable 0.82x and consumption 1.225x -> ~0.67x of the warm range.
+        assertThat(cold.rangeKm / warm.rangeKm).isWithin(0.03).of(0.82 / 1.225)
+    }
+}
