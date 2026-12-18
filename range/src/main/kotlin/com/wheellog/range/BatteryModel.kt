@@ -22,8 +22,11 @@ class BatteryModel(private val config: Config) {
         val ocvCorrectionGain: Double = 0.05,
         /** Below this battery power the pack is considered "at rest". */
         val restPowerThresholdW: Double = 30.0,
-        /** Energy recovery efficiency for regenerative braking. */
-        val regenEfficiency: Double = 0.7,
+        /**
+         * Battery-side charging efficiency during regenerative braking.
+         * Measured power is already pack-side; only cell charging losses apply.
+         */
+        val regenEfficiency: Double = 0.9,
     ) {
         init {
             require(cellCount > 0) { "cellCount must be positive" }

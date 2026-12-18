@@ -40,11 +40,12 @@ class BatteryModelTest {
             model.update(Telemetry(timestampMs = i * 60_000L, powerW = 100.0))
         }
         assertThat(model.remainingWh).isWithin(1.0).of(900.0)
-        // Then an hour of 100 W regenerative braking at 70% efficiency: +70 Wh.
+        // Then an hour of 100 W regenerative braking at 90% charging efficiency:
+        // +90 Wh. Long descents must be able to grow the remaining range.
         for (i in 61..120) {
             model.update(Telemetry(timestampMs = i * 60_000L, powerW = -100.0))
         }
-        assertThat(model.remainingWh).isWithin(1.0).of(970.0)
+        assertThat(model.remainingWh).isWithin(1.0).of(990.0)
     }
 
     @Test

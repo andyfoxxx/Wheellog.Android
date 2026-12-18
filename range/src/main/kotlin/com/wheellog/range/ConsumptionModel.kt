@@ -2,6 +2,7 @@ package com.wheellog.range
 
 import java.io.StringReader
 import java.util.Properties
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -65,8 +66,16 @@ class ConsumptionModel(
      * [conditions] (temperature in Celsius, null when unknown).
      */
     fun observe(speedKmh: Double, whPerKm: Double, tempC: Double? = null, conditions: Conditions = Conditions()) {
-        if (speedKmh < MIN_LEARN_SPEED_KMH || whPerKm <= 0.0 || !whPerKm.isFinite()) return
-        val normalized = (whPerKm / temperatureConsumptionFactor(tempC)).coerceIn(1.0, MAX_WH_PER_KM)
+        if (speedKmh < MIN_LEARN_SPEED_KMH || !whPerKm.isFinite()) return
+        if (whPerKm <= 0.0) {
+            // Energy flowing back into the battery: meaningful only when
+            // actually descending (regen without a descent is a bad tick).
+            if (conditions.slopePct > -2.0) return
+        }
+        // Regen-dominated samples can legitimately be tiny or negative; the
+        // sign matters for the fit (the slope feature explains the terrain).
+        val normalized = (whPerKm / temperatureConsumptionFactor(tempC))
+            .coerceIn(-MAX_WH_PER_KM, MAX_WH_PER_KM)
         if (!normalized.isFinite()) return
 
         // Track the prediction error of the model *before* it learns this sample.
@@ -76,15 +85,21 @@ class ConsumptionModel(
             errorSqEwma += ewmaAlpha * (relErr * relErr - errorSqEwma)
         }
 
-        // Speed bins learn the flat/calm baseline (conditions stripped).
-        val flatTarget = (normalized - conditionsExtra(conditions, speedKmh)).coerceIn(1.0, MAX_WH_PER_KM)
-        val bin = bins.getOrPut(binIndex(speedKmh)) { Bin() }
-        if (bin.observations == 0) {
-            bin.value = flatTarget
-        } else {
-            bin.value += ewmaAlpha * (flatTarget - bin.value)
+        // Speed bins are the flat/calm baseline: learn them only from
+        // near-flat, non-regen samples so descents don't pollute them.
+        val flatTarget = normalized - conditionsExtra(conditions, speedKmh)
+        if (abs(conditions.slopePct) <= MAX_LEARN_SLOPE_PCT &&
+            whPerKm >= MIN_LEARN_WH_PER_KM &&
+            flatTarget.isFinite()
+        ) {
+            val bin = bins.getOrPut(binIndex(speedKmh)) { Bin() }
+            if (bin.observations == 0) {
+                bin.value = flatTarget
+            } else {
+                bin.value += ewmaAlpha * (flatTarget - bin.value)
+            }
+            bin.observations++
         }
-        bin.observations++
 
         // RLS learns the full model: baseline + grade + wind, jointly.
         rls.update(features(speedKmh, conditions), normalized)
@@ -165,6 +180,10 @@ class ConsumptionModel(
 
         /** Hard sanity cap for Wh/km values (low-speed power spikes excluded). */
         const val MAX_WH_PER_KM = 300.0
+
+        // Bins only learn from near-flat, non-regen samples.
+        private const val MAX_LEARN_SLOPE_PCT = 5.0
+        private const val MIN_LEARN_WH_PER_KM = 3.0
 
         // Feature scaling factors (see features()).
         private const val SPEED_SCALE = 30.0

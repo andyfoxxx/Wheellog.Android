@@ -106,6 +106,23 @@ class ConsumptionModelTest {
     }
 
     @Test
+    fun `regen descents teach the slope term without polluting the speed bins`() {
+        val model = ConsumptionModel()
+        // Flat riding: 20 km/h at 25 Wh/km.
+        repeat(5) { model.observe(20.0, 25.0, tempC = 20.0) }
+        // Long descent at the same speed: battery charging (negative Wh/km).
+        repeat(50) {
+            model.observe(20.0, -8.0, tempC = 20.0, conditions = ConsumptionModel.Conditions(slopePct = -8.0))
+        }
+        // On the flat the baseline must survive the descent samples...
+        val flat = model.predict(20.0, tempC = 20.0).whPerKm
+        assertThat(flat).isWithin(3.0).of(25.0)
+        // ...and the descent itself must predict a strong drop (regen helps).
+        val descent = model.predict(20.0, tempC = 20.0, conditions = ConsumptionModel.Conditions(slopePct = -8.0)).whPerKm
+        assertThat(descent).isLessThan(flat - 5.0)
+    }
+
+    @Test
     fun `prediction error tracking narrows the confidence band`() {
         val model = ConsumptionModel()
         val random = java.util.Random(3)
